@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VOID CRAFT — AR Voxel World</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #000;
+    overflow: hidden;
+    font-family: 'Share Tech Mono', monospace;
+    color: #00ffcc;
+    user-select: none;
+  }
+
+  #canvas { display: block; width: 100vw; height: 100vh; }
+
+  /* HUD */
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none; z-index: 10;
+  }
+
+  /* Scan line overlay */
+  #hud::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(0,255,204,0.015) 2px, rgba(0,255,204,0.015) 4px
+    );
+    pointer-events: none;
+    animation: scanlines 8s linear infinite;
+  }
+
+  @keyframes scanlines {
+    0% { background-position: 0 0; }
+    100% { background-position: 0 100px; }
+  }
+
+  /* Corner brackets */
+  .bracket {
+    position: absolute; width: 60px; height: 60px;
+    border-color: #00ffcc; border-style: solid; opacity: 0.7;
+  }
+  .bracket.tl { top: 20px; left: 20px; border-width: 2px 0 0 2px; }
+  .bracket.tr { top: 20px; right: 20px; border-width: 2px 2px 0 0; }
+  .bracket.bl { bottom: 20px; left: 20px; border-width: 0 0 2px 2px; }
+  .bracket.br { bottom: 20px; right: 20px; border-width: 0 2px 2px 0; }
+
+  /* Title */
+  #title {
+    position: absolute; top: 28px; left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 18px; font-weight: 900;
+    letter-spacing: 6px; color: #00ffcc;
+    text-shadow: 0 0 20px #00ffcc, 0 0 40px #00ffcc55;
+    animation: pulse 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.7; }
+  }
+
+  /* Crosshair */
+  #crosshair {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 24px; height: 24px;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ''; position: absolute; background: rgba(0,255,204,0.9);
+    box-shadow: 0 0 6px #00ffcc;
+  }
+  #crosshair::before { width: 2px; height: 100%; left: 50%; transform: translateX(-50%); }
+  #crosshair::after  { height: 2px; width: 100%; top: 50%; transform: translateY(-50%); }
+
+  /* Block palette */
+  #palette {
+    position: absolute; bottom: 30px; left: 50%;
+    transform: translateX(-50%);
+    display: flex; gap: 8px; pointer-events: all;
+  }
+
+  .block-slot {
+    width: 56px; height: 56px;
+    border: 1px solid rgba(0,255,204,0.4);
+    background: rgba(0,0,0,0.7);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    cursor: pointer; transition: all 0.2s;
+    position: relative; clip-path: polygon(4px 0%, 100% 0%, calc(100% - 4px) 100%, 0% 100%);
+  }
+  .block-slot:hover { border-color: #00ffcc; box-shadow: 0 0 15px #00ffcc44; }
+  .block-slot.active {
+    border-color: #00ffcc; border-width: 2px;
+    box-shadow: 0 0 20px #00ffcc66, inset 0 0 10px #00ffcc22;
+    background: rgba(0,255,204,0.1);
+  }
+  .block-slot .swatch {
+    width: 28px; height: 28px;
+    border: 1px solid rgba(255,255,255,0.2);
+    margin-bottom: 3px;
+  }
+  .block-slot .label {
+    font-size: 8px; letter-spacing: 1px; color: #00ffcc99;
+    text-align: center; line-height: 1;
+  }
+  .block-slot .hotkey {
+    position: absolute; top: 3px; right: 5px;
+    font-size: 9px; color: #00ffcc55;
+  }
+
+  /* Stats panel */
+  #stats {
+    position: absolute; top: 60px; left: 24px;
+    display: flex; flex-direction: column; gap: 6px;
+    font-size: 11px; letter-spacing: 1px; color: #00ffcc99;
+  }
+  #stats div { display: flex; align-items: center; gap: 8px; }
+  #stats span.val { color: #00ffcc; font-weight: bold; }
+
+  /* Info panel */
+  #info {
+    position: absolute; top: 60px; right: 24px;
+    text-align: right; font-size: 11px; color: #00ffcc55;
+    line-height: 1.8; letter-spacing: 1px;
+  }
+  #info .key { color: #00ffcc99; }
+
+  /* Mode indicator */
+  #mode-indicator {
+    position: absolute; bottom: 100px; right: 24px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 11px; letter-spacing: 3px;
+    color: #00ffcc; opacity: 0.8;
+    animation: blink 2s step-end infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:.8} 50%{opacity:.3} }
+
+  /* AR grid overlay corners */
+  .ar-corner {
+    position: absolute; width: 20px; height: 20px;
+    border: 1px solid #00ffcc44;
+  }
+
+  /* Notification */
+  #notif {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, calc(-50% + 60px));
+    font-size: 13px; letter-spacing: 2px;
+    color: #00ffcc; text-shadow: 0 0 10px #00ffcc;
+    opacity: 0; transition: opacity 0.3s;
+    pointer-events: none;
+  }
+
+  /* Lock screen */
+  #lock-screen {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.92);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    z-index: 100; gap: 20px;
+  }
+  #lock-screen h1 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 48px; font-weight: 900;
+    color: #00ffcc; letter-spacing: 8px;
+    text-shadow: 0 0 30px #00ffcc, 0 0 60px #00ffcc55;
+  }
+  #lock-screen p {
+    color: #00ffcc88; letter-spacing: 3px; font-size: 13px;
+  }
+  #lock-screen button {
+    margin-top: 20px;
+    padding: 14px 40px;
+    background: transparent;
+    border: 2px solid #00ffcc;
+    color: #00ffcc; font-family: 'Orbitron', sans-serif;
+    font-size: 14px; letter-spacing: 4px;
+    cursor: pointer; transition: all 0.3s;
+    clip-path: polygon(8px 0%, 100% 0%, calc(100% - 8px) 100%, 0% 100%);
+  }
+  #lock-screen button:hover {
+    background: rgba(0,255,204,0.15);
+    box-shadow: 0 0 30px #00ffcc55;
+    transform: scale(1.05);
+  }
+  .glitch {
+    position: relative;
+    animation: glitch-main 4s infinite;
+  }
+  @keyframes glitch-main {
+    0%,90%,100% { clip-path: none; transform: none; }
+    91% { clip-path: polygon(0 30%, 100% 30%, 100% 50%, 0 50%); transform: translateX(-4px); }
+    92% { clip-path: polygon(0 60%, 100% 60%, 100% 80%, 0 80%); transform: translateX(4px); }
+    93% { clip-path: none; transform: none; }
+  }
+
+  #subtitle {
+    font-size: 12px; letter-spacing: 6px; color: #00ffcc44;
+    text-transform: uppercase;
+  }
+
+  .ar-ring {
+    width: 120px; height: 120px;
+    border: 2px solid #00ffcc33;
+    border-radius: 50%;
+    position: absolute;
+    animation: ring-expand 3s ease-out infinite;
+  }
+  .ar-ring:nth-child(2) { animation-delay: 1s; }
+  .ar-ring:nth-child(3) { animation-delay: 2s; }
+  @keyframes ring-expand {
+    0% { transform: scale(0); opacity: 0.8; }
+    100% { transform: scale(8); opacity: 0; }
+  }
+
+  #day-cycle {
+    position: absolute; top: 60px; left: 50%;
+    transform: translateX(-50%);
+    width: 120px; height: 4px;
+    background: rgba(0,255,204,0.1);
+    border: 1px solid rgba(0,255,204,0.2);
+  }
+  #day-bar {
+    height: 100%; width: 50%;
+    background: linear-gradient(90deg, #00ffcc44, #00ffcc);
+    box-shadow: 0 0 8px #00ffcc;
+    transition: width 0.5s;
+  }
+</style>
+</head>
+<body>
+
+<!-- Lock Screen -->
+<div id="lock-screen">
+  <div style="position:relative;display:flex;align-items:center;justify-content:center;margin-bottom:20px">
+    <div class="ar-ring"></div>
+    <div class="ar-ring"></div>
+    <div class="ar-ring"></div>
+  </div>
+  <div id="subtitle">AR/VR VOXEL ENGINE v2.5</div>
+  <h1 class="glitch">VOID CRAFT</h1>
+  <p>PROCEDURAL HOLOGRAPHIC WORLD</p>
+  <button onclick="startGame()">◈ ENTER VOID ◈</button>
+  <p style="margin-top:30px;font-size:10px;color:#00ffcc33;letter-spacing:2px">
+    WASD MOVE · MOUSE LOOK · LEFT CLICK DESTROY · RIGHT CLICK PLACE · 1-7 SELECT BLOCK
+  </p>
+</div>
+
+<!-- Canvas -->
+<canvas id="canvas"></canvas>
+
+<!-- HUD -->
+<div id="hud" style="display:none">
+  <div class="bracket tl"></div>
+  <div class="bracket tr"></div>
+  <div class="bracket bl"></div>
+  <div class="bracket br"></div>
+
+  <div id="title">◈ VOID CRAFT ◈</div>
+
+  <div id="day-cycle"><div id="day-bar"></div></div>
+
+  <div id="crosshair"></div>
+
+  <div id="stats">
+    <div>POS <span class="val" id="pos-stat">0, 0, 0</span></div>
+    <div>BLOCKS <span class="val" id="block-stat">0</span></div>
+    <div>TIME <span class="val" id="time-stat">DAY</span></div>
+    <div>FPS <span class="val" id="fps-stat">60</span></div>
+  </div>
+
+  <div id="info">
+    <div><span class="key">WASD</span> MOVE</div>
+    <div><span class="key">SPACE</span> FLY UP</div>
+    <div><span class="key">SHIFT</span> FLY DOWN</div>
+    <div><span class="key">LMB</span> DESTROY</div>
+    <div><span class="key">RMB</span> PLACE</div>
+    <div><span class="key">F</span> FLASHLIGHT</div>
+    <div><span class="key">ESC</span> PAUSE</div>
+  </div>
+
+  <div id="mode-indicator">◈ AR MODE ACTIVE</div>
+
+  <div id="palette"></div>
+
+  <div id="notif"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════
+//  VOID CRAFT — AR Voxel World Engine
+// ═══════════════════════════════════════════════
+
+const BLOCK_TYPES = [
+  { name: 'TERRA',   color: 0x2ecc71, emissive: 0x0a3d1f, roughColor: '#2ecc71' },
+  { name: 'CRYSTAL', color: 0x00ffcc, emissive: 0x00ffcc, roughColor: '#00ffcc' },
+  { name: 'PLASMA',  color: 0xff6b35, emissive: 0x7a2000, roughColor: '#ff6b35' },
+  { name: 'VOID',    color: 0x1a1a2e, emissive: 0x6600cc, roughColor: '#220044' },
+  { name: 'SOLAR',   color: 0xffe234, emissive: 0x7a5a00, roughColor: '#ffe234' },
+  { name: 'IRON',    color: 0x8899aa, emissive: 0x112233, roughColor: '#8899aa' },
+  { name: 'SNOW',    color: 0xe8f4ff, emissive: 0x112233, roughColor: '#e0f0ff' },
+];
+
+let scene, camera, renderer, raycaster;
+let moveForward=false, moveBack=false, moveLeft=false, moveRight=false, moveUp=false, moveDown=false;
+let yaw=0, pitch=0;
+let blocks = {};
+let blockMeshes = {};
+let selectedBlock = 0;
+let totalPlaced = 0;
+let dayTime = 0; // 0-1
+let flashlight = false;
+let spotLight;
+let ambientLight, sunLight;
+let paused = false;
+let lastTime = performance.now();
+let fpsFilter = 60;
+let hlMesh; // highlight mesh
+let blockGeo, blockMaterials=[];
+let gameStarted = false;
+
+function key(x,y,z){ return `${x},${y},${z}`; }
+
+function startGame() {
+  document.getElementById('lock-screen').style.display = 'none';
+  document.getElementById('hud').style.display = 'block';
+  if (!gameStarted) { initGame(); gameStarted = true; }
+  canvas.requestPointerLock();
+}
+
+function initGame() {
+  const canvas = document.getElementById('canvas');
+
+  // Renderer
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.8;
+
+  // Scene
+  scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x000011, 0.018);
+
+  // Camera
+  camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 500);
+  camera.position.set(0, 20, 0);
+
+  // Raycaster
+  raycaster = new THREE.Raycaster();
+  raycaster.far = 12;
+
+  // Lighting
+  ambientLight = new THREE.AmbientLight(0x001122, 0.5);
+  scene.add(ambientLight);
+
+  sunLight = new THREE.DirectionalLight(0x88aaff, 1.2);
+  sunLight.position.set(50, 100, 50);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 300;
+  sunLight.shadow.camera.left = -60;
+  sunLight.shadow.camera.right = 60;
+  sunLight.shadow.camera.top = 60;
+  sunLight.shadow.camera.bottom = -60;
+  scene.add(sunLight);
+
+  // Flashlight
+  spotLight = new THREE.SpotLight(0x00ffcc, 0, 20, Math.PI/8, 0.5, 1);
+  spotLight.castShadow = false;
+  camera.add(spotLight);
+  spotLight.position.set(0, 0, 0);
+  spotLight.target.position.set(0, 0, -1);
+  camera.add(spotLight.target);
+  scene.add(camera);
+
+  // Stars
+  const starGeo = new THREE.BufferGeometry();
+  const starVerts = [];
+  for(let i=0;i<3000;i++){
+    starVerts.push((Math.random()-0.5)*800, (Math.random())*400+20, (Math.random()-0.5)*800);
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+  const starMat = new THREE.PointsMaterial({ color: 0x00ffcc, size: 0.3, transparent: true, opacity: 0.8 });
+  scene.add(new THREE.Points(starGeo, starMat));
+
+  // Block geometry (shared)
+  blockGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  // Precompute materials
+  BLOCK_TYPES.forEach(bt => {
+    const mat = new THREE.MeshStandardMaterial({
+      color: bt.color,
+      emissive: bt.emissive,
+      emissiveIntensity: bt.name === 'CRYSTAL' ? 0.4 : bt.name === 'VOID' ? 0.6 : bt.name === 'PLASMA' ? 0.3 : 0.05,
+      roughness: bt.name === 'CRYSTAL' ? 0.05 : bt.name === 'IRON' ? 0.2 : 0.8,
+      metalness: bt.name === 'IRON' ? 0.9 : bt.name === 'CRYSTAL' ? 0.3 : 0.0,
+      transparent: bt.name === 'CRYSTAL' || bt.name === 'VOID',
+      opacity: bt.name === 'CRYSTAL' ? 0.85 : bt.name === 'VOID' ? 0.7 : 1.0,
+    });
+    blockMaterials.push(mat);
+  });
+
+  // Highlight mesh
+  const hlGeo = new THREE.BoxGeometry(1.02, 1.02, 1.02);
+  const hlMat = new THREE.MeshBasicMaterial({
+    color: 0x00ffcc, wireframe: true,
+    transparent: true, opacity: 0.7
+  });
+  hlMesh = new THREE.Mesh(hlGeo, hlMat);
+  hlMesh.visible = false;
+  scene.add(hlMesh);
+
+  // Generate terrain
+  generateTerrain();
+  buildPalette();
+
+  // Events
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('keyup', onKeyUp);
+  document.addEventListener('mousemove', onMouseMove);
+  document.addEventListener('mousedown', onMouseDown);
+  document.addEventListener('pointerlockchange', onPointerLock);
+  window.addEventListener('resize', onResize);
+
+  // Prevent context menu
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+  animate();
+}
+
+// ── Terrain Generation ──────────────────────────
+function generateTerrain() {
+  const size = 32;
+  const half = size / 2;
+
+  for(let x = -half; x < half; x++) {
+    for(let z = -half; z < half; z++) {
+      // Multi-octave noise (manual simplex approximation)
+      const h = Math.floor(
+        8 * noise(x*0.06, z*0.06) +
+        4 * noise(x*0.12, z*0.12) +
+        2 * noise(x*0.24, z*0.24) +
+        2
+      );
+
+      for(let y = 0; y <= h; y++) {
+        let type;
+        if (y === h) {
+          // Surface block varies by height
+          if (h > 11) type = 6; // snow
+          else if (h > 8) type = 5; // iron/stone
+          else type = 0; // terra
+        } else if (y > h - 3) {
+          type = 5; // stone subsurface
+        } else {
+          type = 3; // void/deep
+        }
+
+        // Random crystal veins
+        if (y < h && Math.random() < 0.02) type = 1;
+        // Lava pockets
+        if (y < 2 && Math.random() < 0.05) type = 2;
+
+        placeBlock(x, y, z, type);
+      }
+    }
+  }
+}
+
+// Simple value noise
+function noise(x, z) {
+  const X = Math.floor(x), Z = Math.floor(z);
+  const fx = x - X, fz = z - Z;
+  const u = fx*fx*(3-2*fx), v = fz*fz*(3-2*fz);
+  const r = (seed, a, b) => {
+    let n = seed * 374761393 + a * 668265263 + b * 2147483647;
+    n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff;
+    return (n & 0xffff) / 0xffff;
+  };
+  const n00=r(42,X,Z), n10=r(42,X+1,Z), n01=r(42,X,Z+1), n11=r(42,X+1,Z+1);
+  return n00 + (n10-n00)*u + (n01-n00)*v + (n00-n10-n01+n11)*u*v;
+}
+
+function placeBlock(x,y,z,type) {
+  const k = key(x,y,z);
+  if (blocks[k]) { scene.remove(blockMeshes[k]); }
+  blocks[k] = type;
+  const mesh = new THREE.Mesh(blockGeo, blockMaterials[type]);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData = { type, bx:x, by:y, bz:z };
+  scene.add(mesh);
+  blockMeshes[k] = mesh;
+}
+
+function removeBlock(x,y,z) {
+  const k = key(x,y,z);
+  if(!blocks[k]) return;
+  scene.remove(blockMeshes[k]);
+  delete blocks[k];
+  delete blockMeshes[k];
+}
+
+// ── Palette UI ───────────────────────────────────
+function buildPalette() {
+  const palette = document.getElementById('palette');
+  palette.innerHTML = '';
+  BLOCK_TYPES.forEach((bt, i) => {
+    const slot = document.createElement('div');
+    slot.className = 'block-slot' + (i===0?' active':'');
+    slot.id = 'slot-'+i;
+    slot.innerHTML = `
+      <span class="hotkey">${i+1}</span>
+      <div class="swatch" style="background:${bt.roughColor};box-shadow:0 0 8px ${bt.roughColor}55"></div>
+      <span class="label">${bt.name}</span>`;
+    slot.onclick = () => selectBlock(i);
+    palette.appendChild(slot);
+  });
+}
+
+function selectBlock(i) {
+  document.getElementById('slot-'+selectedBlock)?.classList.remove('active');
+  selectedBlock = i;
+  document.getElementById('slot-'+i)?.classList.add('active');
+  showNotif(`◈ ${BLOCK_TYPES[i].name} SELECTED`);
+}
+
+function showNotif(msg) {
+  const n = document.getElementById('notif');
+  n.textContent = msg; n.style.opacity = 1;
+  setTimeout(() => n.style.opacity = 0, 1500);
+}
+
+// ── Controls ────────────────────────────────────
+function onKeyDown(e) {
+  if(paused && e.code !== 'Escape') return;
+  switch(e.code) {
+    case 'KeyW': moveForward=true; break;
+    case 'KeyS': moveBack=true; break;
+    case 'KeyA': moveLeft=true; break;
+    case 'KeyD': moveRight=true; break;
+    case 'Space': moveUp=true; e.preventDefault(); break;
+    case 'ShiftLeft': moveDown=true; break;
+    case 'KeyF': flashlight=!flashlight; showNotif(flashlight?'◈ FLASHLIGHT ON':'◈ FLASHLIGHT OFF'); break;
+    case 'Escape':
+      if(document.pointerLockElement) document.exitPointerLock();
+      else { document.getElementById('canvas').requestPointerLock(); }
+      break;
+    case 'Digit1': selectBlock(0); break;
+    case 'Digit2': selectBlock(1); break;
+    case 'Digit3': selectBlock(2); break;
+    case 'Digit4': selectBlock(3); break;
+    case 'Digit5': selectBlock(4); break;
+    case 'Digit6': selectBlock(5); break;
+    case 'Digit7': selectBlock(6); break;
+  }
+}
+
+function onKeyUp(e) {
+  switch(e.code) {
+    case 'KeyW': moveForward=false; break;
+    case 'KeyS': moveBack=false; break;
+    case 'KeyA': moveLeft=false; break;
+    case 'KeyD': moveRight=false; break;
+    case 'Space': moveUp=false; break;
+    case 'ShiftLeft': moveDown=false; break;
+  }
+}
+
+function onMouseMove(e) {
+  if(!document.pointerLockElement) return;
+  yaw   -= e.movementX * 0.002;
+  pitch -= e.movementY * 0.002;
+  pitch = Math.max(-Math.PI/2+0.01, Math.min(Math.PI/2-0.01, pitch));
+}
+
+function onMouseDown(e) {
+  if(!document.pointerLockElement) {
+    document.getElementById('canvas').requestPointerLock(); return;
+  }
+  const hit = raycast();
+  if(!hit) return;
+  if(e.button === 0) {
+    // Destroy
+    removeBlock(hit.bx, hit.by, hit.bz);
+    totalPlaced = Math.max(0, totalPlaced-1);
+  } else if(e.button === 2) {
+    // Place
+    const nx = hit.bx + hit.nx;
+    const ny = hit.by + hit.ny;
+    const nz = hit.bz + hit.nz;
+    // Don't place inside camera
+    const cx=Math.round(camera.position.x), cy=Math.round(camera.position.y), cz=Math.round(camera.position.z);
+    if(nx===cx && ny===cy && nz===cz) return;
+    placeBlock(nx, ny, nz, selectedBlock);
+    totalPlaced++;
+  }
+}
+
+function onPointerLock() {
+  paused = !document.pointerLockElement;
+}
+
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+// ── Raycasting ───────────────────────────────────
+function raycast() {
+  raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+  const meshList = Object.values(blockMeshes);
+  if(!meshList.length) return null;
+  const hits = raycaster.intersectObjects(meshList);
+  if(!hits.length) return null;
+  const h = hits[0];
+  const n = h.face.normal.clone().round();
+  return { bx: h.object.userData.bx, by: h.object.userData.by, bz: h.object.userData.bz,
+           nx: n.x, ny: n.y, nz: n.z, point: h.point };
+}
+
+// ── Update highlight ─────────────────────────────
+function updateHighlight() {
+  const hit = raycast();
+  if(hit) {
+    hlMesh.position.set(hit.bx, hit.by, hit.bz);
+    hlMesh.visible = true;
+  } else {
+    hlMesh.visible = false;
+  }
+}
+
+// ── Movement ─────────────────────────────────────
+const vel = new THREE.Vector3();
+const dir = new THREE.Vector3();
+
+function updateMovement(dt) {
+  const speed = 8;
+  const damping = 10;
+
+  // Direction from yaw
+  dir.set(0,0,0);
+  if(moveForward)  { dir.z -= 1; }
+  if(moveBack)     { dir.z += 1; }
+  if(moveLeft)     { dir.x -= 1; }
+  if(moveRight)    { dir.x += 1; }
+  if(moveUp)       { dir.y += 1; }
+  if(moveDown)     { dir.y -= 1; }
+  dir.normalize();
+
+  // Rotate horizontal by yaw
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const rx = dir.x * cos - dir.z * sin;
+  const rz = dir.x * sin + dir.z * cos;
+
+  vel.x += (rx * speed - vel.x) * Math.min(damping * dt, 1);
+  vel.y += (dir.y * speed - vel.y) * Math.min(damping * dt, 1);
+  vel.z += (rz * speed - vel.z) * Math.min(damping * dt, 1);
+
+  camera.position.addScaledVector(vel, dt);
+
+  // Clamp Y
+  camera.position.y = Math.max(1, Math.min(80, camera.position.y));
+
+  // Apply yaw + pitch to camera
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+}
+
+// ── Day/Night Cycle ───────────────────────────────
+function updateDayNight(dt) {
+  dayTime = (dayTime + dt * 0.01) % 1; // Full cycle ~100s
+  const angle = dayTime * Math.PI * 2;
+
+  // Sun position
+  sunLight.position.set(
+    Math.cos(angle) * 100,
+    Math.sin(angle) * 100,
+    50
+  );
+
+  const isDay = Math.sin(angle) > 0;
+  const intensity = Math.max(0, Math.sin(angle));
+
+  sunLight.intensity = intensity * 1.5;
+  sunLight.color.setHSL(0.1 + intensity*0.05, 0.3, 0.5 + intensity*0.4);
+
+  // Sky color
+  const nightColor = new THREE.Color(0x000011);
+  const dayColor   = new THREE.Color(0x001133);
+  const skyColor   = nightColor.clone().lerp(dayColor, intensity);
+  scene.background = skyColor;
+  scene.fog.color.copy(skyColor);
+
+  ambientLight.intensity = 0.1 + intensity * 0.4;
+
+  // Flashlight
+  spotLight.intensity = flashlight ? 3 : 0;
+
+  // HUD
+  document.getElementById('time-stat').textContent = isDay ? 'DAY' : 'NIGHT';
+  document.getElementById('day-bar').style.width = (dayTime*100)+'%';
+}
+
+// ── Main Loop ─────────────────────────────────────
+let frameCount=0, fpsTime=0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  if(!paused) {
+    updateMovement(dt);
+    updateHighlight();
+    updateDayNight(dt);
+
+    // FPS
+    frameCount++;
+    fpsTime += dt;
+    if(fpsTime >= 0.5) {
+      fpsFilter = Math.round(frameCount / fpsTime);
+      frameCount = 0; fpsTime = 0;
+      document.getElementById('fps-stat').textContent = fpsFilter;
+    }
+
+    // Stats
+    const p = camera.position;
+    document.getElementById('pos-stat').textContent =
+      `${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)}`;
+    document.getElementById('block-stat').textContent = Object.keys(blocks).length;
+
+    // Animate CRYSTAL blocks
+    const t = now * 0.001;
+    blockMaterials[1].emissiveIntensity = 0.3 + 0.2 * Math.sin(t * 2);
+    blockMaterials[3].emissiveIntensity = 0.4 + 0.3 * Math.sin(t * 1.5 + 1);
+    blockMaterials[2].emissiveIntensity = 0.2 + 0.1 * Math.sin(t * 3);
+  }
+
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
