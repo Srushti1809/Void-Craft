@@ -219,4 +219,4 @@ README.md               ← This file
 
 ---
 
-*Built with Three.js · No frameworks · No build tools · Just open and build.*
+
